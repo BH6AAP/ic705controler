@@ -266,7 +266,7 @@ If this project helps you, consider buying me a coffee! ☕
 
 如果这个项目对你有帮助，欢迎打赏支持开发！
 
-- Alipay / 支付宝: `18132886815`
+- https://donate.bh6aap.top/
 
 ---
 
