@@ -25,7 +25,7 @@ An Android application for ICOM IC-705 radio satellite tracking with automatic D
 | 🛰️ Satellite Tracking | Real-time satellite position tracking and pass prediction | 卫星跟踪 | 实时跟踪业余卫星位置，预测过境时间 |
 | 📡 Auto Doppler | Automatic frequency adjustment for Doppler shift compensation | 自动多普勒补偿 | 自动计算并调整上下行频率，补偿多普勒频移 |
 | 🎛️ VFO Avoidance | Smart detection of manual VFO knob operation | VFO 避让 | 智能检测用户手动操作波轮，自动暂停/恢复频率控制 |
-| 📻 PTT Detection | Detect radio transmit state and pause adjustments | PTT 检测 | 检测电台发射状态，发射期间暂停频率调整 |
+| 📻 PTT Detection | Detect radio transmit state and pause adjustments | PTT 检测 | 检测电台发射状态，发射期间暂停响应波轮的频率调整 |
 
 ### Data Management / 数据管理
 
