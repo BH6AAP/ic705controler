@@ -426,6 +426,8 @@
     <string name="tracking_azimuth">Azimuth: %1$d°</string>
     <string name="tracking_pitch">Pitch: %1$d°</string>
     <string name="tracking_distance">Distance: %1$d km</string>
+    <string name="tracking_calibrate_no_target">Please select a target satellite before calibrating</string>
+    <string name="tracking_calibrate_success">Compass calibrated, bias: %1$.1f°</string>
     <string name="tracking_callsign_records">Callsign Records (%1$d)</string>
     <string name="tracking_clear">Clear</string>
     <string name="tracking_frequency_display">Frequency Display</string>

@@ -73,10 +73,12 @@ import com.bh6aap.ic705Cter.util.MaidenheadConverter
 import com.bh6aap.ic705Cter.util.formatFrequencyWithoutUnit
 import com.bh6aap.ic705Cter.R
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Date
 
 private const val MAX_HISTORY_ITEMS = 5
@@ -224,7 +226,7 @@ private fun SatelliteTrackingScreen(
 ) {
     val context = LocalContext.current
     val dbHelper = remember { DatabaseHelper.getInstance(context) }
-
+    val scope = rememberCoroutineScope()
     // 传感器数据
     val orientation by sensorManager.orientation.collectAsState()
 
@@ -239,6 +241,7 @@ private fun SatelliteTrackingScreen(
     var satelliteTrajectories by remember { mutableStateOf<Map<String, List<com.bh6aap.ic705Cter.tracking.TrajectoryPoint>>>(emptyMap()) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var compassCalibrationBias by remember { mutableStateOf<Float?>(null) }
 
     // 转发器数据
     var transmitters by remember { mutableStateOf<List<Transmitter>>(emptyList()) }
@@ -647,7 +650,34 @@ private fun SatelliteTrackingScreen(
                     vfoAFrequency = vfoAFrequency,
                     vfoAMode = vfoAMode,
                     grid4 = grid4,
-                    satelliteName = title
+                    satelliteName = title,
+                    onCalibrateCompass = {
+                        if (targetSatelliteId != null) {
+                            val targetSat = satellitePositions.find { it.satelliteId == targetSatelliteId }
+                            if (targetSat != null) {
+                                val bias = sensorManager.calibrateWithSatellite(targetSat.azimuth.toFloat())
+                                compassCalibrationBias = bias
+                                android.widget.Toast.makeText(context, context.getString(R.string.tracking_calibrate_success, bias), android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                scope.launch(Dispatchers.IO) {
+                                    val allSatellites = dbHelper.getAllSatellites().first()
+                                    val satEntity = allSatellites.find { it.noradId == targetSatelliteId }
+                                    val pos = satEntity?.let { satelliteTracker.calculateSatellitePosition(it) }
+                                    withContext(Dispatchers.Main) {
+                                        if (pos != null) {
+                                            val bias = sensorManager.calibrateWithSatellite(pos.azimuth.toFloat())
+                                            compassCalibrationBias = bias
+                                            android.widget.Toast.makeText(context, context.getString(R.string.tracking_calibrate_success, bias), android.widget.Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            android.widget.Toast.makeText(context, context.getString(R.string.tracking_calibrate_no_target), android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            android.widget.Toast.makeText(context, context.getString(R.string.tracking_calibrate_no_target), android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 )
             } else {
                 // 默认布局：频率卡在上，雷达图在下
@@ -680,7 +710,34 @@ private fun SatelliteTrackingScreen(
                         } else {
                             LogManager.w("SatelliteTracking", "双击频率显示卡无效：非线性卫星")
                         }
-                    }
+                    },
+                    onCalibrateCompass = {
+                          if (targetSatelliteId != null) {
+                              val targetSat = satellitePositions.find { it.satelliteId == targetSatelliteId }
+                              if (targetSat != null) {
+                                  val bias = sensorManager.calibrateWithSatellite(targetSat.azimuth.toFloat())
+                                  compassCalibrationBias = bias
+                                  android.widget.Toast.makeText(context, context.getString(R.string.tracking_calibrate_success, bias), android.widget.Toast.LENGTH_SHORT).show()
+                              } else {
+                                  scope.launch(Dispatchers.IO) {
+                                      val allSatellites = dbHelper.getAllSatellites().first()
+                                      val satEntity = allSatellites.find { it.noradId == targetSatelliteId }
+                                      val pos = satEntity?.let { satelliteTracker.calculateSatellitePosition(it) }
+                                      withContext(Dispatchers.Main) {
+                                          if (pos != null) {
+                                              val bias = sensorManager.calibrateWithSatellite(pos.azimuth.toFloat())
+                                              compassCalibrationBias = bias
+                                              android.widget.Toast.makeText(context, context.getString(R.string.tracking_calibrate_success, bias), android.widget.Toast.LENGTH_SHORT).show()
+                                          } else {
+                                              android.widget.Toast.makeText(context, context.getString(R.string.tracking_calibrate_no_target), android.widget.Toast.LENGTH_SHORT).show()
+                                          }
+                                      }
+                                  }
+                              }
+                          } else {
+                              android.widget.Toast.makeText(context, context.getString(R.string.tracking_calibrate_no_target), android.widget.Toast.LENGTH_SHORT).show()
+                          }
+                      }
                 )
             }
         }
@@ -2458,7 +2515,8 @@ private fun DefaultLayout(
     onToggleLayout: () -> Unit,
     radarManualOffset: Float = 0f,
     onRadarOffsetChange: ((Float) -> Unit)? = null,
-    onDoubleTap: (() -> Unit)? = null
+    onDoubleTap: (() -> Unit)? = null,
+    onCalibrateCompass: (() -> Unit)? = null
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // 实时频率显示面板
@@ -2544,6 +2602,7 @@ private fun DefaultLayout(
                         onSatelliteClick = { sat ->
                             LogManager.i("SatelliteTracking", "点击卫星: ${sat.name}")
                         },
+                        onLongPress = onCalibrateCompass,
                         manualOffset = radarManualOffset,
                         onManualOffsetChange = onRadarOffsetChange,
                         enableManualRotate = true
@@ -2606,7 +2665,8 @@ private fun CompactLayout(
     vfoAFrequency: String = "-",
     vfoAMode: String = "-",
     grid4: String = "",
-    satelliteName: String = ""
+    satelliteName: String = "",
+    onCalibrateCompass: (() -> Unit)? = null
 ) {
     // 获取屏幕尺寸
     val configuration = LocalConfiguration.current
@@ -2687,6 +2747,7 @@ private fun CompactLayout(
                                 onSatelliteClick = { sat ->
                                     LogManager.i("SatelliteTracking", "点击卫星: ${sat.name}")
                                 },
+                                onLongPress = onCalibrateCompass,
                                 manualOffset = radarManualOffset,
                                 onManualOffsetChange = onRadarOffsetChange,
                                 enableManualRotate = true

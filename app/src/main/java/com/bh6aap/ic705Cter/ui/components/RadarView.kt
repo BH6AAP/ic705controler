@@ -4,6 +4,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +34,7 @@ import androidx.compose.ui.res.stringResource
  * Uses spherical to Cartesian coordinates, Path for trajectory drawing
  * Supports manual rotation fine-tuning
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SatelliteRadarView(
     satellitePositions: List<SatelliteTracker.SatellitePosition>,
@@ -41,9 +44,10 @@ fun SatelliteRadarView(
     currentTime: Long = System.currentTimeMillis(),
     modifier: Modifier = Modifier,
     onSatelliteClick: ((SatelliteTracker.SatellitePosition) -> Unit)? = null,
-    manualOffset: Float = 0f,  // Manual rotation offset (degrees)
-    onManualOffsetChange: ((Float) -> Unit)? = null,  // Offset change callback
-    enableManualRotate: Boolean = true  // Whether to enable manual rotation
+    onLongPress: (() -> Unit)? = null,
+    manualOffset: Float = 0f,
+    onManualOffsetChange: ((Float) -> Unit)? = null,
+    enableManualRotate: Boolean = true
 ) {
     val textMeasurer = rememberTextMeasurer()
     val radarColor = MaterialTheme.colorScheme.secondary
@@ -98,12 +102,17 @@ fun SatelliteRadarView(
             modifier = Modifier
                 .fillMaxHeight()
                 .aspectRatio(1f)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        onLongPress?.invoke()
+                    }
+                )
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val canvasCenter = Offset(this.size.width / 2f, this.size.height / 2f)
                         val canvasRadius = (min(this.size.width, this.size.height) / 2f) * 0.95f
 
-                        // 考虑手动旋转偏移后的点击检测
                         val adjustedAzimuth = { azimuth: Double ->
                             val adjusted = Math.toDegrees(azimuth) - accumulatedOffset
                             Math.toRadians(adjusted)

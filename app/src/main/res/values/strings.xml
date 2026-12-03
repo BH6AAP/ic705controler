@@ -426,6 +426,8 @@
     <string name="tracking_azimuth">方位角: %1$d°</string>
     <string name="tracking_pitch">俯仰角: %1$d°</string>
     <string name="tracking_distance">距离: %1$d km</string>
+    <string name="tracking_calibrate_no_target">请先选择目标卫星后再校准罗盘</string>
+    <string name="tracking_calibrate_success">罗盘已校准，偏置: %1$.1f°</string>
     <string name="tracking_callsign_records">呼号记录 (%1$d)</string>
     <string name="tracking_clear">清空</string>
     <string name="tracking_frequency_display">频率显示</string>
