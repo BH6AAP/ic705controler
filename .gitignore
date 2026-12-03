@@ -137,3 +137,6 @@ output-metadata.json
 baselineProfiles/
 *.dm
 
+# 第三方 FT8 解码库（本地参考，不纳入版本控制）
+wsjtr-main/
+
