@@ -24,6 +24,37 @@ class TleDataManager(private val context: Context) {
         // 保留 SatNOGS API 作为备选
         private const val SATNOGS_API_BASE_URL = "https://db.satnogs.org/api/"
         private const val REQUEST_TIMEOUT_SECONDS = 30L
+
+        /**
+         * 解析 TLE Line 1 中的卫星编号（第 3-7 位）。
+         *
+         * 标准 TLE 编号字段固定为 5 个字符：普通编号直接使用数字，
+         * 6 位 NORAD 编号（>= 100000）按 Alpha-5 规则编码（如 A0000 -> 100000）。
+         *
+         * @return 规范化后的十进制编号；字段非法时返回 null
+         */
+        fun parseSatelliteNumber(tleLine1: String): String? {
+            if (tleLine1.length < 7) return null
+            val field = tleLine1.substring(2, 7).trim()
+            if (field.isEmpty()) return null
+
+            // 纯数字：去掉前导零，保持与 SatNOGS/JSON 中的数字编号一致
+            if (field.all { it.isDigit() }) {
+                return field.trimStart('0').ifEmpty { "0" }
+            }
+
+            // Alpha-5：首字符为字母（I、O 不使用），后 4 位为数字
+            if (field.length != 5) return null
+            val prefix = when (val c = field[0].uppercaseChar()) {
+                in 'A'..'H' -> c - 'A' + 10
+                in 'J'..'N' -> c - 'J' + 18
+                in 'P'..'Z' -> c - 'P' + 23
+                else -> return null
+            }
+            val suffix = field.substring(1)
+            if (!suffix.all { it.isDigit() }) return null
+            return (prefix * 10_000 + suffix.toInt()).toString()
+        }
     }
 
     private val client = SecureHttp.buildSecureClient(
@@ -291,14 +322,6 @@ class TleDataManager(private val context: Context) {
     }
 
     /**
-     * Return true when the string contains only ASCII digits (no leading spaces
-     * or signs).  NORAD IDs are purely numeric; a non-numeric value signals a
-     * malformed or injected TLE record.
-     */
-    private fun isNumericNoradId(id: String): Boolean =
-        id.isNotEmpty() && id.all { it.isDigit() }
-
-    /**
      * 解析纯文本格式的 TLE 数据 (Celestrak格式)
      * 格式: 三行一组
      *   第0行: 卫星名称
@@ -337,13 +360,12 @@ class TleDataManager(private val context: Context) {
 
                     // 验证TLE数据完整性
                     if (tleLine1.isNotEmpty() && tleLine2.isNotEmpty()) {
-                        // 从 TLE Line 1 提取 NORAD ID (第3-7位)
-                        val noradId = tleLine1.substring(2, 7).trim()
+                        // 从 TLE Line 1 提取 NORAD ID (第3-7位，支持 Alpha-5 的6位编号)
+                        val noradId = parseSatelliteNumber(tleLine1)
 
-                        // Reject non-numeric NORAD IDs to prevent SQL injection
-                        // or lookup collisions caused by a crafted TLE response.
-                        if (!isNumericNoradId(noradId)) {
-                            android.util.Log.w("TleDataManager", "NORAD ID 包含非数字字符，跳过: '$noradId'")
+                        // 编号字段非法时跳过，防止 SQL 注入或查询碰撞
+                        if (noradId == null) {
+                            android.util.Log.w("TleDataManager", "NORAD ID 字段非法，跳过: '${tleLine1.take(7)}'")
                             i++
                             continue
                         }

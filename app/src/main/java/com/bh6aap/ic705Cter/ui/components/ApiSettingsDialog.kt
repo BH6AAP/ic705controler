@@ -509,10 +509,10 @@ private fun parseTleTextData(text: String): List<com.bh6aap.ic705Cter.data.datab
                 }
 
                 if (tleLine1.isNotEmpty() && tleLine2.isNotEmpty()) {
-                    val noradId = tleLine1.substring(2, 7).trim()
+                    // 支持 Alpha-5 编码的6位 NORAD 编号（如 A0000 -> 100000）
+                    val noradId = TleDataManager.parseSatelliteNumber(tleLine1)
 
-                    // Reject non-numeric NORAD IDs (same hardening as TleDataManager)
-                    if (noradId.isEmpty() || !noradId.all { it.isDigit() }) {
+                    if (noradId == null) {
                         i++
                         continue
                     }
