@@ -21,6 +21,11 @@ class EditableWhitelistManager private constructor(private val context: Context)
         private const val PREF_NAME = "editable_whitelist_prefs"
         private const val KEY_WHITELIST = "whitelist_entries"
         private const val KEY_DEFAULT_WHITELIST_LOADED = "default_whitelist_loaded"
+        private const val KEY_DEFAULT_WHITELIST_VERSION = "default_whitelist_version"
+
+        // 每次修改 assets/satellite_whitelist.txt 的默认卫星列表时递增，
+        // 老安装会在下次初始化时自动补充新增的默认卫星
+        private const val CURRENT_DEFAULT_WHITELIST_VERSION = 2
 
         @Volatile
         private var instance: EditableWhitelistManager? = null
@@ -77,15 +82,31 @@ class EditableWhitelistManager private constructor(private val context: Context)
      * 初始化默认白名单（从assets加载）
      */
     suspend fun initDefaultWhitelistIfNeeded() = mutex.withLock {
-        val loaded = prefs.getBoolean(KEY_DEFAULT_WHITELIST_LOADED, false)
-        if (!loaded) {
-            // 从assets加载默认白名单
+        val loadedVersion = prefs.getInt(KEY_DEFAULT_WHITELIST_VERSION, 0)
+        if (loadedVersion >= CURRENT_DEFAULT_WHITELIST_VERSION) return@withLock
+
+        val firstLoad = loadedVersion == 0 && !prefs.getBoolean(KEY_DEFAULT_WHITELIST_LOADED, false)
+        if (firstLoad) {
+            // 首次安装：直接写入默认白名单
             val defaultEntries = loadDefaultWhitelistFromAssets()
-            // 保存到SharedPreferences
             saveEntriesInternal(defaultEntries)
-            prefs.edit().putBoolean(KEY_DEFAULT_WHITELIST_LOADED, true).apply()
             LogManager.i("EditableWhitelistManager", "【白名单】已初始化默认白名单，共 ${defaultEntries.size} 颗卫星")
+        } else {
+            // 老安装：只补充新增的默认卫星，不覆盖用户已有配置
+            val entries = loadEntriesInternal().toMutableList()
+            val existingIds = entries.mapTo(mutableSetOf()) { it.noradId }
+            val added = loadDefaultWhitelistFromAssets().filter { it.noradId !in existingIds }
+            if (added.isNotEmpty()) {
+                entries.addAll(added)
+                saveEntriesInternal(entries)
+                LogManager.i("EditableWhitelistManager", "【白名单】升级补充默认卫星: ${added.joinToString { it.name }}")
+            }
         }
+
+        prefs.edit()
+            .putBoolean(KEY_DEFAULT_WHITELIST_LOADED, true)
+            .putInt(KEY_DEFAULT_WHITELIST_VERSION, CURRENT_DEFAULT_WHITELIST_VERSION)
+            .apply()
     }
 
     /**
@@ -238,6 +259,10 @@ class EditableWhitelistManager private constructor(private val context: Context)
     suspend fun resetToDefault() = mutex.withLock {
         val defaultEntries = loadDefaultWhitelistFromAssets()
         saveEntriesInternal(defaultEntries)
+        prefs.edit()
+            .putBoolean(KEY_DEFAULT_WHITELIST_LOADED, true)
+            .putInt(KEY_DEFAULT_WHITELIST_VERSION, CURRENT_DEFAULT_WHITELIST_VERSION)
+            .apply()
         LogManager.i("EditableWhitelistManager", "【白名单】已重置为默认白名单")
     }
 

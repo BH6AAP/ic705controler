@@ -5,6 +5,9 @@ import com.bh6aap.ic705Cter.data.database.DatabaseHelper
 import com.bh6aap.ic705Cter.data.database.entity.SatelliteEntity
 import com.bh6aap.ic705Cter.data.database.entity.SyncRecordEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -106,6 +109,7 @@ class TleDataManager(private val context: Context) {
             // 记录数据真正来自哪条路径（用于 sync_records.source）。
             // 之前不论实际 source 都写 SATNOGS，导致排查同步问题时被误导。
             var actualSource: String = CELESTRAK_TLE_URL
+            var celestrakFailed = false
 
             // 首先尝试从 Celestrak 获取 TLE 数据（纯文本格式）
             try {
@@ -132,47 +136,36 @@ class TleDataManager(private val context: Context) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                celestrakFailed = true
                 android.util.Log.e("TleDataManager", "从 Celestrak 获取失败，尝试 SatNOGS: ${e.message}")
+            }
 
-                // Celestrak 失败，回退到 SatNOGS API
-                try {
-                    // 从白名单读取卫星ID
-                    val whitelistManager = com.bh6aap.ic705Cter.util.EditableWhitelistManager.getInstance(context)
-                    whitelistManager.initDefaultWhitelistIfNeeded()
-                    val entries = whitelistManager.getAllEntries()
-                    val noradIds = entries.map { it.noradId }
+            // Celestrak 的 amateur 分组并不覆盖白名单里的全部卫星（新发射卫星
+            // 常常只存在于 SatNOGS，例如 SO-131），因此对缺失的 NORAD 编号
+            // 逐个从 SatNOGS 补齐，而不是仅在 Celestrak 整体失败时才回退。
+            val whitelistManager = com.bh6aap.ic705Cter.util.EditableWhitelistManager.getInstance(context)
+            whitelistManager.initDefaultWhitelistIfNeeded()
+            val whitelistIds = whitelistManager.getAllEntries().map { it.noradId }
+            val coveredIds = allSatellites.mapTo(mutableSetOf()) { it.noradId }
+            val missingIds = whitelistIds.filter { it !in coveredIds }
 
-                    if (noradIds.isEmpty()) {
-                        throw IOException("Whitelist is empty")
-                    }
-
-                    val noradIdList = noradIds.joinToString(",")
-                    val apiUrl = "${SATNOGS_API_BASE_URL}tle/?satellite__norad_cat_id__in=$noradIdList"
-
-                    val request = Request.Builder()
-                        .url(apiUrl)
-                        .header("Accept", "application/json")
-                        .build()
-
-                    client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            throw IOException("HTTP ${response.code}")
-                        }
-
-                        val responseBody = SecureHttp.readLimitedBody(response)
-                            ?: throw IOException("Empty/oversize response")
-
-                        val satellites = parseTleData(responseBody)
-                        allSatellites.addAll(satellites)
-                        actualSource = apiUrl
-                        android.util.Log.i("TleDataManager", "从 SatNOGS 获取了 ${satellites.size} 颗卫星")
-                    }
-                } catch (e2: kotlinx.coroutines.CancellationException) {
-                    throw e2
-                } catch (e2: Exception) {
-                    android.util.Log.e("TleDataManager", "从 SatNOGS 也失败: ${e2.message}")
-                    throw e2
+            if (missingIds.isNotEmpty()) {
+                val supplemented = fetchSatnogsTle(missingIds)
+                if (supplemented.isNotEmpty()) {
+                    allSatellites.addAll(supplemented)
+                    actualSource = "${SATNOGS_API_BASE_URL}tle/?norad_cat_id=${missingIds.joinToString(",")}"
+                    android.util.Log.i(
+                        "TleDataManager",
+                        "从 SatNOGS 补充了 ${supplemented.size}/${missingIds.size} 颗卫星"
+                    )
                 }
+
+                // Celestrak 失败且补拉也没拿到任何数据，本次同步视为失败
+                if (celestrakFailed && supplemented.isEmpty()) {
+                    throw IOException("Celestrak failed and SatNOGS returned no data")
+                }
+            } else if (allSatellites.isEmpty()) {
+                throw IOException("Whitelist is empty")
             }
 
             // 保存到数据库（先清空旧数据）
@@ -200,6 +193,44 @@ class TleDataManager(private val context: Context) {
             e.printStackTrace()
             return@withContext false
         }
+    }
+
+    /**
+     * 按 NORAD 编号从 SatNOGS 拉取 TLE。
+     *
+     * SatNOGS 的 /tle/ 端点只支持单值 norad_cat_id 过滤；此前使用的
+     * satellite__norad_cat_id__in 会被服务端忽略并返回全量数据，导致
+     * 白名单里 Celestrak 未收录的卫星永远补不进来。这里逐个请求，
+     * 并在本地按编号再次过滤，避免服务端忽略参数时把无关卫星写入数据库。
+     */
+    private suspend fun fetchSatnogsTle(noradIds: List<String>): List<SatelliteEntity> = coroutineScope {
+        noradIds.map { noradId ->
+            async(Dispatchers.IO) {
+                try {
+                    val request = Request.Builder()
+                        .url("${SATNOGS_API_BASE_URL}tle/?norad_cat_id=$noradId")
+                        .header("Accept", "application/json")
+                        .build()
+
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            android.util.Log.e("TleDataManager", "SatNOGS 请求失败: HTTP ${response.code} (NORAD $noradId)")
+                            return@use emptyList<SatelliteEntity>()
+                        }
+
+                        val responseBody = SecureHttp.readLimitedBody(response)
+                            ?: return@use emptyList<SatelliteEntity>()
+
+                        parseJsonTleData(responseBody).filter { it.noradId == noradId }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.e("TleDataManager", "SatNOGS 获取失败 (NORAD $noradId): ${e.message}")
+                    emptyList()
+                }
+            }
+        }.awaitAll().flatten()
     }
 
     /**
